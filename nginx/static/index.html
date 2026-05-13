@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FileDrop</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>FileDrop</h1>
+      <p>Upload any file. Get a permanent link.</p>
+    </header>
+
+    <main>
+      <!-- Upload area — the <label> makes the entire box clickable -->
+      <label class="upload-area" id="upload-area" for="file-input">
+        <span class="upload-icon">↑</span>
+        <p class="upload-hint">Drag &amp; drop a file here, or click to select</p>
+        <span class="btn-select">Choose file</span>
+        <input type="file" id="file-input">
+      </label>
+
+      <!-- Selected file name + size -->
+      <div class="file-info" id="file-info" hidden>
+        <span class="file-name" id="file-name"></span>
+        <span class="file-size" id="file-size"></span>
+      </div>
+
+      <!-- Upload button -->
+      <button class="btn-upload" id="btn-upload" disabled>Upload</button>
+
+      <!-- Progress indicator -->
+      <div class="progress-area" id="progress-area" hidden>
+        <div class="progress-bar">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        <span class="progress-text" id="progress-text">Uploading…</span>
+      </div>
+
+      <!-- Success: download link -->
+      <div class="result-area" id="result-area" hidden>
+        <p class="result-label">✓ Upload complete — your permanent link:</p>
+        <div class="link-box">
+          <input type="text" id="download-link" readonly>
+          <button class="btn-copy" id="btn-copy">Copy</button>
+        </div>
+        <button class="btn-another" id="btn-another">Upload another file</button>
+      </div>
+
+      <!-- Error message -->
+      <div class="error-area" id="error-area" hidden>
+        <p class="error-msg" id="error-msg"></p>
+        <button class="btn-another" id="btn-retry">Try again</button>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const uploadArea   = document.getElementById('upload-area');
+    const fileInput    = document.getElementById('file-input');
+    const fileInfo     = document.getElementById('file-info');
+    const fileName     = document.getElementById('file-name');
+    const fileSize     = document.getElementById('file-size');
+    const btnUpload    = document.getElementById('btn-upload');
+    const progressArea = document.getElementById('progress-area');
+    const progressFill = document.getElementById('progress-fill');
+    const progressText = document.getElementById('progress-text');
+    const resultArea   = document.getElementById('result-area');
+    const downloadLink = document.getElementById('download-link');
+    const btnCopy      = document.getElementById('btn-copy');
+    const btnAnother   = document.getElementById('btn-another');
+    const errorArea    = document.getElementById('error-area');
+    const errorMsg     = document.getElementById('error-msg');
+    const btnRetry     = document.getElementById('btn-retry');
+
+    let selectedFile = null;
+
+    // ── Drag-and-drop ──────────────────────────────────────────────────────
+
+    uploadArea.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      uploadArea.classList.add('drag-over');
+    });
+
+    uploadArea.addEventListener('dragleave', (e) => {
+      if (!uploadArea.contains(e.relatedTarget)) {
+        uploadArea.classList.remove('drag-over');
+      }
+    });
+
+    uploadArea.addEventListener('drop', (e) => {
+      e.preventDefault();
+      uploadArea.classList.remove('drag-over');
+      const file = e.dataTransfer.files[0];
+      if (file) selectFile(file);
+    });
+
+    // ── File selection ─────────────────────────────────────────────────────
+
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files[0]) selectFile(fileInput.files[0]);
+    });
+
+    function selectFile(file) {
+      selectedFile = file;
+      fileName.textContent = file.name;
+      fileSize.textContent = formatBytes(file.size);
+      fileInfo.hidden = false;
+      btnUpload.disabled = false;
+    }
+
+    function formatBytes(bytes) {
+      if (bytes === 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(1024));
+      return (bytes / Math.pow(1024, i)).toFixed(1) + '\u00a0' + units[i];
+    }
+
+    // ── Upload ─────────────────────────────────────────────────────────────
+
+    btnUpload.addEventListener('click', () => {
+      if (!selectedFile) return;
+      startUpload(selectedFile);
+    });
+
+    function startUpload(file) {
+      btnUpload.disabled = true;
+      progressArea.hidden = false;
+      progressFill.style.width = '0%';
+      progressText.textContent = 'Uploading…';
+
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const xhr = new XMLHttpRequest();
+
+      xhr.upload.addEventListener('progress', (e) => {
+        if (e.lengthComputable) {
+          const pct = Math.round((e.loaded / e.total) * 100);
+          progressFill.style.width = pct + '%';
+          progressText.textContent = pct < 100 ? pct + '%' : 'Processing…';
+        }
+      });
+
+      xhr.addEventListener('load', () => {
+        progressArea.hidden = true;
+        if (xhr.status === 200) {
+          const data = JSON.parse(xhr.responseText);
+          showResult(data.download_url);
+        } else {
+          let msg = 'Upload failed. Please try again.';
+          try { msg = JSON.parse(xhr.responseText).error || msg; } catch (_) {}
+          showError(msg);
+        }
+      });
+
+      xhr.addEventListener('error', () => {
+        progressArea.hidden = true;
+        showError('Network error. Please check your connection and try again.');
+      });
+
+      xhr.open('POST', '/upload');
+      xhr.send(formData);
+    }
+
+    // ── Result / error ─────────────────────────────────────────────────────
+
+    function showResult(url) {
+      downloadLink.value = url;
+      resultArea.hidden = false;
+    }
+
+    function showError(msg) {
+      errorMsg.textContent = msg;
+      errorArea.hidden = false;
+    }
+
+    // ── Copy link ──────────────────────────────────────────────────────────
+
+    btnCopy.addEventListener('click', () => {
+      navigator.clipboard.writeText(downloadLink.value).then(() => {
+        btnCopy.textContent = 'Copied!';
+        setTimeout(() => { btnCopy.textContent = 'Copy'; }, 2000);
+      }).catch(() => {
+        downloadLink.select();
+        document.execCommand('copy');
+        btnCopy.textContent = 'Copied!';
+        setTimeout(() => { btnCopy.textContent = 'Copy'; }, 2000);
+      });
+    });
+
+    // ── Reset ──────────────────────────────────────────────────────────────
+
+    function reset() {
+      selectedFile = null;
+      fileInput.value = '';
+      fileInfo.hidden      = true;
+      btnUpload.disabled   = true;
+      progressArea.hidden  = true;
+      progressFill.style.width = '0%';
+      resultArea.hidden    = true;
+      errorArea.hidden     = true;
+    }
+
+    btnAnother.addEventListener('click', reset);
+    btnRetry.addEventListener('click', reset);
+  </script>
+</body>
+</html>

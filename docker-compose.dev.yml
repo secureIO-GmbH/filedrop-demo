@@ -1,0 +1,44 @@
+# Development overrides — use together with the base config:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+#
+# Changes vs production:
+#   - Backend source code is bind-mounted so Python changes hot-reload instantly
+#   - Flask development server replaces Gunicorn (single worker, debugger enabled)
+#   - Nginx static files are bind-mounted so HTML/CSS edits take effect on refresh
+#   - Backend port 8000 is exposed on the host for direct curl/testing
+
+services:
+  nginx:
+    volumes:
+      - uploads_data:/var/filedrop/uploads:ro
+      # Serve static files directly from the source tree — no rebuild needed
+      - ./nginx/static:/usr/share/nginx/html:ro
+
+  backend:
+    volumes:
+      # Mount source code so file changes are picked up by --reload
+      - ./backend:/app
+      - uploads_data:/var/filedrop/uploads
+      - db_data:/var/filedrop/db
+    environment:
+      UPLOAD_FOLDER: /var/filedrop/uploads
+      DATABASE_PATH: /var/filedrop/db/filedrop.db
+      BASE_URL:      http://localhost
+      FLASK_DEBUG:   "1"
+      FLASK_ENV:     development
+    ports:
+      - "8000:8000"
+    # Replace Gunicorn with the Flask dev server
+    command:
+      - python
+      - -m
+      - flask
+      - --app
+      - wsgi:app
+      - run
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8000"
+      - --reload
