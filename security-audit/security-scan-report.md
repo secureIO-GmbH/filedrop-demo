@@ -1,0 +1,119 @@
+# Security Scan Report
+
+**Date:** 2026-05-18
+**Mode:** Full codebase
+**Tools:** semgrep 1.157.0, trufflehog 3.95.3, trivy 0.69.3
+**Scans run:** SAST ✓ | Secrets ✓ | SCA ✓ | Container/IaC ✓
+
+---
+
+## Summary
+
+| Severity | SAST | Secrets | SCA | Container/IaC | Total unique |
+|----------|------|---------|-----|---------------|--------------|
+| Critical | 0    | 0       | 0   | 0             | **0**        |
+| High     | 1*   | 0       | 0   | 2             | **2**        |
+| Medium   | 0    | 0       | 3   | 0             | **3**        |
+| Low      | 0    | 0       | 2   | 2             | **4**        |
+| Info     | 0    | 0       | 0   | 0             | **0**        |
+| **Total**| 1    | 0       | 5   | 4             | **9**        |
+
+\* The SAST finding for `backend/Dockerfile` is the same root cause as the `DS-0002` IaC finding and is deduplicated in the unique total.
+
+---
+
+## SAST Findings
+
+### backend/Dockerfile
+
+| Line | Rule | Severity | Description |
+|------|------|----------|-------------|
+| 13   | dockerfile.security.missing-user.missing-user | **High** | No USER directive — container process runs as root. A compromised process would have full root access inside the container. |
+
+> Deduplicated with Container/IaC finding DS-0002 (same issue, same file).
+
+---
+
+## Secret / Credential Findings
+
+No secrets or credentials detected.
+
+---
+
+## SCA Findings (Dependency Vulnerabilities)
+
+### backend/requirements.txt
+
+| Package | Installed | Fix Version | CVE | Severity | Description |
+|---------|-----------|-------------|-----|----------|-------------|
+| flask | 3.1.0 | 3.1.1 | CVE-2025-47278 | **Low** | Session signing fallback key vulnerability |
+| flask | 3.1.0 | 3.1.3 | CVE-2026-27205 | **Low** | Information disclosure via improper caching of session data |
+| werkzeug | 3.1.3 | 3.1.4 | CVE-2025-66221 | **Medium** | Denial of service via Windows device names in path segments |
+| werkzeug | 3.1.3 | 3.1.5 | CVE-2026-21860 | **Medium** | `safe_join()` allows Windows special device names with compound extensions |
+| werkzeug | 3.1.3 | 3.1.6 | CVE-2026-27199 | **Medium** | `safe_join()` allows Windows special device names |
+
+> Note: The three Werkzeug CVEs are all fixed in the latest release; pinning to `werkzeug>=3.1.6` resolves all three. The Flask CVEs are low-severity and relevant only if sessions are used (this app does not use Flask sessions, reducing practical impact).
+
+---
+
+## Container / IaC Findings
+
+### backend/Dockerfile
+
+| Type | Rule | Severity | Issue | Resolution |
+|------|------|----------|-------|------------|
+| dockerfile | DS-0002 | **High** | No USER directive — image runs as root | Add `USER <non-root-user>` line before CMD |
+| dockerfile | DS-0026 | **Low** | No HEALTHCHECK defined | Add a `HEALTHCHECK` instruction |
+
+### nginx/Dockerfile
+
+| Type | Rule | Severity | Issue | Resolution |
+|------|------|----------|-------|------------|
+| dockerfile | DS-0002 | **High** | No USER directive — image runs as root | Add `USER nginx` line (nginx image ships a non-root `nginx` user) |
+| dockerfile | DS-0026 | **Low** | No HEALTHCHECK defined | Add a `HEALTHCHECK` instruction |
+
+---
+
+## False Positives Filtered
+
+None. All findings are genuine.
+
+---
+
+## Recommended Fixes
+
+### High Priority
+
+- **`backend/Dockerfile`** — Add a `USER` directive before `CMD` to drop root privileges:
+  ```dockerfile
+  RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
+  USER appuser
+  ```
+- **`nginx/Dockerfile`** — The official nginx image ships with a `nginx` user; switch to it:
+  ```dockerfile
+  USER nginx
+  ```
+
+### Medium Priority
+
+- **Upgrade Werkzeug** to `>=3.1.6` to resolve all three `safe_join()` CVEs:
+  ```
+  pip install "werkzeug>=3.1.6"
+  ```
+  Update `backend/requirements.txt` accordingly.
+
+### Low Priority
+
+- **Upgrade Flask** to `>=3.1.3` to pick up the two low-severity session fixes (low practical impact since this app does not use Flask sessions).
+- **Add `HEALTHCHECK`** instructions to both Dockerfiles to enable container orchestration health monitoring.
+
+### Additional Observations (manual review, not tool-flagged)
+
+- **No upload size limit:** `MAX_CONTENT_LENGTH = None` in `config.py` and `client_max_body_size 0` in nginx — any user can upload arbitrarily large files, enabling storage exhaustion.
+- **No authentication or rate limiting:** The `/upload` endpoint is publicly accessible with no authentication, CAPTCHA, or rate limit — enabling trivial abuse.
+- **Client-controlled `content_type`:** The `content_type` stored in the DB and served in `send_file()` comes directly from `request.files["file"].content_type` (i.e., the client's `Content-Type` header), not from file inspection. A client can set `content_type=text/html` for any file.
+- **No file expiry:** Files are permanent with no TTL or cleanup mechanism, leading to unbounded storage growth.
+
+---
+
+_Generated by security-scan skill_
